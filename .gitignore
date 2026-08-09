@@ -1,0 +1,23 @@
+# macOS
+.DS_Store
+
+# Swift Package Manager
+.build/
+.swift-build/
+.swift-tmp/
+
+# Xcode
+DerivedData/
+*.xcuserstate
+xcuserdata/
+
+# Build products
+*.app/
+*.dSYM/
+*.dSYM.zip
+
+# Local environment and editor files
+.env
+.env.*
+.vscode/
+.idea/
