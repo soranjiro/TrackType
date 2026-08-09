@@ -9,6 +9,7 @@ final class TrackpadInputView: NSView {
     var onTapKey: ((Character) -> Void)?
     var onTwoFingerLeft: (() -> Void)?
     var onClose: (() -> Void)?
+    var accessibilityTrusted = false
 
     private let decoder: SwipeDecoder
     private let layout = QWERTYLayout()
@@ -20,29 +21,51 @@ final class TrackpadInputView: NSView {
     private var maxTouchCount = 0
     private var candidateRects: [(String, NSRect)] = []
     private var closeRect: NSRect = .zero
+    private var mousePathActive = false
+    private var mousePathDragged = false
+    private var clickTraceActive = false
+    private var ignoreNextMouseUp = false
+    private var commitMessage = ""
 
     init(frame frameRect: NSRect, decoder: SwipeDecoder) {
         self.decoder = decoder
         super.init(frame: frameRect)
         wantsRestingTouches = true
         allowedTouchTypes = [.indirect]
+        addTrackingArea(NSTrackingArea(
+            rect: bounds,
+            options: [.activeAlways, .mouseMoved, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        ))
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var acceptsFirstResponder: Bool { true }
+    override var needsPanelToBecomeKey: Bool { false }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         NSColor.black.withAlphaComponent(0.58).setFill()
         bounds.fill()
 
-        let title = "TrackType — glide on the trackpad, then lift"
+        let title = clickTraceActive
+            ? "なぞり中 — 最後の文字をクリックして確定"
+            : "TrackType — 最初の文字をクリック → なぞる → 最後の文字をクリック"
         drawCentered(title, y: bounds.maxY - 54, size: 22, weight: .semibold)
-        drawCentered("The keyboard below represents the physical trackpad surface • two-finger swipe left = undo last word", y: bounds.maxY - 84, size: 13, weight: .regular)
+        drawCentered("クリックしたままドラッグして離してもOK • 元の入力欄のフォーカスは維持されます", y: bounds.maxY - 84, size: 13, weight: .regular)
+        if !commitMessage.isEmpty {
+            drawCentered(commitMessage, y: bounds.maxY - 112, size: 15, weight: .semibold)
+        }
 
         drawCandidates()
         drawTrackpad()
         drawCloseButton()
+        if !accessibilityTrusted {
+            drawCentered("⚠ Accessibility permission is stale or unavailable — re-enable TrackType, then relaunch once", y: 24, size: 13, weight: .semibold)
+        }
     }
 
     private var trackpadRect: NSRect {
@@ -77,6 +100,13 @@ final class TrackpadInputView: NSView {
             ]
             let size = label.size(withAttributes: attrs)
             label.draw(at: NSPoint(x: center.x - size.width / 2, y: center.y - size.height / 2), withAttributes: attrs)
+        }
+
+        if let first = path.first {
+            let start = screenPoint(first)
+            let marker = NSBezierPath(ovalIn: NSRect(x: start.x - 8, y: start.y - 8, width: 16, height: 16))
+            NSColor.systemBlue.setFill()
+            marker.fill()
         }
 
         if path.count > 1 {
@@ -132,18 +162,79 @@ final class TrackpadInputView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if closeRect.contains(point) { onClose?(); return }
+        if closeRect.contains(point) {
+            cancelMousePath()
+            onClose?()
+            return
+        }
         for (word, rect) in candidateRects where rect.contains(point) {
+            cancelMousePath()
             onCandidate?(word)
             return
         }
+        guard trackpadRect.contains(point) else { return }
+
+        if clickTraceActive {
+            appendToPath(normalizedPoint(from: point))
+            finishSingleFingerPath()
+            clickTraceActive = false
+            ignoreNextMouseUp = true
+            path.removeAll()
+            needsDisplay = true
+            return
+        }
+
+        mousePathActive = true
+        mousePathDragged = false
+        path = [normalizedPoint(from: point)]
+        needsDisplay = true
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard mousePathActive else { return }
+        mousePathDragged = true
+        let point = convert(event.locationInWindow, from: nil)
+        appendToPath(normalizedPoint(from: point))
+        needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if ignoreNextMouseUp {
+            ignoreNextMouseUp = false
+            return
+        }
+        guard mousePathActive else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        appendToPath(normalizedPoint(from: point))
+        mousePathActive = false
+        if mousePathDragged {
+            finishSingleFingerPath()
+            path.removeAll()
+        } else {
+            clickTraceActive = true
+        }
+        needsDisplay = true
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard clickTraceActive else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        guard trackpadRect.contains(point) else { return }
+        appendToPath(normalizedPoint(from: point))
+        needsDisplay = true
     }
 
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { onClose?() }
     }
 
+    func setCommitMessage(_ message: String) {
+        commitMessage = message
+        needsDisplay = true
+    }
+
     override func touchesBegan(with event: NSEvent) {
+        cancelMousePath()
         refreshActiveTouches(event)
         maxTouchCount = max(maxTouchCount, activeTouches.count)
         if activeTouches.count == 1, let (id, p) = activeTouches.first {
@@ -165,7 +256,7 @@ final class TrackpadInputView: NSView {
             path.removeAll()
             primaryID = nil
         } else if let id = primaryID, let p = activeTouches[id] {
-            if path.last?.distance(to: p) ?? 1 > 0.004 { path.append(p) }
+            appendToPath(p)
         }
         needsDisplay = true
     }
@@ -194,9 +285,19 @@ final class TrackpadInputView: NSView {
 
     override func touchesCancelled(with event: NSEvent) {
         activeTouches.removeAll()
+        cancelMousePath()
         primaryID = nil
         multiTouchStartCentroid = nil
         maxTouchCount = 0
+        path.removeAll()
+        needsDisplay = true
+    }
+
+    private func cancelMousePath() {
+        mousePathActive = false
+        mousePathDragged = false
+        clickTraceActive = false
+        ignoreNextMouseUp = false
         path.removeAll()
         needsDisplay = true
     }
@@ -210,7 +311,21 @@ final class TrackpadInputView: NSView {
         }
         let decoded = decoder.decode(path, topK: 5)
         candidates = decoded
+        commitMessage = ""
         if let best = decoded.first?.word { onWord?(best) }
+    }
+
+    private func appendToPath(_ point: TTPoint) {
+        let clamped = TTPoint(x: min(max(point.x, 0), 1), y: min(max(point.y, 0), 1))
+        if path.last?.distance(to: clamped) ?? 1 > 0.004 { path.append(clamped) }
+    }
+
+    private func normalizedPoint(from point: NSPoint) -> TTPoint {
+        let rect = trackpadRect
+        return TTPoint(
+            x: Double((point.x - rect.minX) / rect.width),
+            y: Double((point.y - rect.minY) / rect.height)
+        )
     }
 
     private func refreshActiveTouches(_ event: NSEvent) {
