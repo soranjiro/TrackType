@@ -1,8 +1,7 @@
-TrackType Prototype - verification performed during creation
+TrackType Prototype - verification performed on macOS
 
 Environment:
-- Linux x86_64
-- Swift 6.2.1
+- macOS arm64
 
 Performed:
 1. `swift test`
@@ -12,10 +11,32 @@ Performed:
    - testRadialDirections: PASS
    Total: 3 tests, 0 failures
 
-2. Parsed every Swift file under Sources/TrackTypeApp with `swiftc -parse`.
+2. Debug and Release AppKit builds.
    Result: PASS
 
-3. macOS-specific runtime execution:
-   NOT POSSIBLE in this build environment because AppKit/NSTouch require macOS hardware/SDK.
-   BuildAndRun.command intentionally runs `swift test` on the user's Mac before producing TrackType.app,
-   so macOS-specific type/build errors will stop before launch.
+3. UI smoke test on this Mac:
+   Result: PASS
+   - Overlay opened as a nonactivating panel.
+   - TextEdit's text area remained the focused accessibility element while the overlay was visible.
+   - Clicking H changed the UI to its tracing state; clicking E completed the path.
+   - The new click-move-click interaction produced candidates: he, here, huge, her, house.
+   - TextEdit received `he ` from the click-move-click interaction.
+   - An H-to-E drag produced candidates: he, here, huge, her, house.
+   - The candidate row visibly updated after the drag.
+   - TextEdit also received `he ` from the click-and-drag interaction and kept its visible caret.
+   - After an H-to-E drag, the overlay displayed that `he` would be inserted in 0.5 seconds.
+   - TextEdit remained unchanged during the pending state, then automatically appended `he `.
+   - Clicking candidate `here` replaced `he ` with `here ` in TextEdit.
+
+4. Trigger behavior:
+   - Removed the unreliable two-finger click-and-hold trigger.
+   - Control-Option-Space now toggles the overlay without activating TrackType.
+   - Computer Use cannot synthesize a global shortcut, so the shortcut event itself
+     is covered by code/build verification; its resulting nonactivating overlay and
+     complete TextEdit input path were exercised through the launch test hook.
+
+5. Accessibility/TCC:
+   - System Settings displayed TrackType.app as enabled.
+   - A rebuilt ad-hoc binary has a new cdhash, so an old enabled row can be stale.
+   - Reset the stale TrackType grant, added the final app bundle, and relaunched.
+   - The final app reported trusted and completed the TextEdit insertion test.

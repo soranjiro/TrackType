@@ -1,62 +1,90 @@
-# TrackType Prototype 0.1
+# TrackType Prototype
 
-Macの**トラックパッドだけで操作と文字入力を完結させる**アイデアを試すための、macOS向けSwiftプロトタイプです。
+Macのトラックパッドだけで、文字入力とアプリ操作を行うためのmacOS向けSwiftプロトタイプです。
 
-このZIPでは特に、実現上いちばん不確実性の高い2点を実際に触れる形にしています。
+トラックパッドをQWERTYキーボードに見立てて単語をなぞる **Swipe Input** と、8方向のスワイプでシステム操作を実行する **Command Pad** を試せます。
 
-1. **Swipe Input** — トラックパッド面をQWERTYキーボードとみなし、1本指で単語をなぞって英単語を入力する。
-2. **Command Pad** — トラックパッド上の8方向スワイプで、アプリ切替・Mission Control・Copy/Paste・Undo/Redoなどを実行する。
+> [!WARNING]
+> これは研究・検証用のプロトタイプです。署名・公証済みの完成アプリではなく、入力精度やアプリ互換性も保証されません。
 
-> これは研究用プロトタイプです。配布用に署名・公証された完成アプリではありません。
+## できること
+
+- **Swipe Input** — 1本指でQWERTY配列上の単語をなぞり、推定した英単語を入力
+- **Command Pad** — 8方向のスワイプでMission Control、アプリ切替、Copy/Paste、Undo/Redoを実行
+- **候補選択** — 推定結果のTop-5候補を表示し、候補をクリックして直前の入力を置換
+- **カスタム辞書** — `CustomWords.txt` に単語を追加して認識候補を拡張
+
+外部ライブラリは使用していません。
 
 ## 必要なもの
 
-- Mac + 内蔵トラックパッド、またはMagic Trackpad
-- macOS 14以降を想定
-- Xcode（Swiftコンパイラを使うため）
+- macOS 14以降
+- Macの内蔵トラックパッド、またはMagic Trackpad
+- Swiftコンパイラを含むXcodeまたはCommand Line Tools
 
-外部ライブラリはありません。
+## 起動する
 
-## 最短の起動方法
+1. リポジトリをクローンするか、ZIPを展開します。
+2. プロジェクトのルートで `BuildAndRun.command` をダブルクリックします。
+3. macOSに止められた場合は、ファイルを右クリックして **開く** を選びます。
+4. 自動テストとReleaseビルドが実行され、`TrackType.app` が作成・起動します。
+5. メニューバーに `⌁T` が表示されたら起動完了です。
 
-1. ZIPを展開します。
-2. `BuildAndRun.command` をダブルクリックします。
-3. macOSに止められた場合は、右クリック → **開く** を使ってください。
-4. Terminalが開き、自動テスト → Release build → `TrackType.app` 作成 → 起動まで行います。
-5. メニューバーに **⌁T** が現れます。
+スクリプトはソースからアプリを生成します。実行前に内容を確認できます。
 
-スクリプトはソースからその場でアプリを生成するため、中身を確認してから実行できます。
+### Terminalから実行する
+
+```bash
+./BuildAndRun.command
+```
+
+Makefileを使う場合は次のコマンドも利用できます。
+
+```bash
+make up       # テスト、Releaseビルド、アプリ起動
+make build    # Releaseビルドのみ
+make down     # 実行中のTrackTypeを停止
+```
 
 ## Swipe Inputを試す
 
 1. TextEdit、メモ、Safariなどでテキスト入力欄にカーソルを置きます。
-2. メニューバーの `⌁T` → **Start Swipe Input**。
-3. 最初だけ、macOSの **プライバシーとセキュリティ → アクセシビリティ** でTrackTypeを許可してください。
-4. 全画面オーバーレイにQWERTYが表示されます。
-5. その表示を「物理トラックパッド面の地図」だと思って、1本指で単語を一筆書きします。
-6. 指を離すと、最有力候補 + Space が元のアプリへ送られます。
+2. 次のいずれかでSwipe Inputを開きます。
+   - `Control + Option + Space` を押す
+   - メニューバーの `⌁T` → **Start Swipe Input** を選ぶ
+3. 初回起動時は、macOSの **システム設定 → プライバシーとセキュリティ → アクセシビリティ** でTrackTypeを許可します。
+4. 表示されたQWERTY配列で、最初の文字を1回クリックします。
+5. クリックを押し続けず、入力したい文字の上へポインタを順番に移動します。
+6. 最後の文字をクリックすると候補が表示され、0.5秒後に最有力候補とSpaceが元のアプリへ自動入力されます。
 
-最初は次の単語で試すのがおすすめです。
+従来どおり、最初の文字から最後の文字までクリックしたままドラッグし、最後に離す操作でも入力できます。例えば `he` は、画面上のHをクリック → Eへ移動 → Eをクリック、です。
+
+Swipe Inputはフォーカスを取得しないパネルとして表示されるため、元のテキスト入力欄のカーソルは維持されます。`Control + Option + Space`をもう一度押すと閉じます。
+
+最初は次の単語がおすすめです。
 
 `hello` / `world` / `quick` / `mouse` / `keyboard` / `trackpad` / `typing` / `window` / `search` / `copy` / `paste`
 
 ### Swipe Inputの操作
 
-- 1本指スワイプ → 単語推定
-- 1本指の短いタップ → 最寄りの1文字を入力
-- 候補バーをクリック → 直前の単語をその候補に置換
-- 2本指で左へ大きくスワイプ → 直前に挿入した単語を削除
-- 右上の `×` → 終了
-- 3本指タップ → 終了を試みる（macOS標準ジェスチャー設定によってはOS側が先に取ります）
+- 最初の文字をクリック → 文字をなぞる → 最後の文字をクリック — 単語を推定
+- QWERTY配列上をクリック＆ドラッグ — 同じく単語を推定
+- 候補が表示されたまま0.5秒待つ — 最有力候補を自動入力
+- 待機中に候補をクリック — その候補をすぐ入力
+- 候補バーをクリック — 直前の単語をその候補に置換
+- `Control + Option + Space`を再度押す — 終了
+- 右上の `×` — 終了
+
+### メニューを使わずに開く
+
+`Control + Option + Space`で開閉できます。2本指長押しは副ボタンクリックの設定やアプリ側のコンテキストメニューと競合し、安定しなかったため廃止しました。
 
 ## Command Padを試す
 
-テキスト入力欄やFinderなど、操作したいアプリを前面にしてから、`⌁T` → **Start Command Pad** を選びます。
-
-トラックパッドに1本指を置き、方向へスワイプして離します。
+操作したいアプリを前面にしてから、メニューバーの `⌁T` → **Start Command Pad** を選びます。トラックパッドに1本指を置き、方向へスワイプして離してください。
 
 | 方向 | コマンド |
-|---|---|
+| --- | --- |
 | ↑ | Mission Control (`Control + ↑`) |
 | ↓ | App Exposé (`Control + ↓`) |
 | → | 次のアプリ (`Command + Tab`) |
@@ -66,60 +94,66 @@ Macの**トラックパッドだけで操作と文字入力を完結させる**�
 | ↙ | Undo (`Command + Z`) |
 | ↖ | Redo (`Shift + Command + Z`) |
 
-macOS側でMission Controlのショートカットを変更している場合、↑/↓はその設定に合わせてコードを変える必要があります。
+Mission ControlやApp ExposéのショートカットをmacOS側で変更している場合は、↑/↓の割り当ても変更が必要です。
 
-## 実験的な「右クリック長押し」起動
+## 単語を追加する
 
-`⌁T` → **Experimental: Right-click Hold Trigger** をONにすると、約0.42秒の右クリック長押しでSwipe Inputを開こうとします。
+`CustomWords.txt` に英単語を1行1語で追加し、`BuildAndRun.command` を再実行してください。ビルド時に辞書がアプリ内へコピーされます。
 
-この実装は`NSEvent`のグローバルモニタを使う安全寄りの試作なので、**元の右クリックを抑止できません**。コンテキストメニューが一瞬開く可能性があります。完成版ではAccessibility許可の下でQuartz Event Tapを使い、「短い右クリックだけ再送 / 長押しはコマンドモードへ」という状態機械に置き換える予定です。
+大量の単語を無差別に追加すると、似た軌跡の候補が増えて精度が落ちることがあります。実用化する場合は、頻度辞書や言語モデルとの組み合わせが必要です。
 
-## 単語を増やす
-
-`CustomWords.txt` に英単語を1行1語で追加してください。`BuildAndRun.command`を再実行するとアプリ内へコピーされます。
-
-大量の辞書を無差別に入れると似た軌跡の候補が増えて精度が落ちます。実用版では頻度辞書と言語モデルを組み合わせるべきです。
-
-## 現在の認識方式
+## 仕組み
 
 - QWERTYの各キーをトラックパッドの正規化座標 `(0...1, 0...1)` に配置
-- 指軌跡を48点へ再サンプリング
+- 指の軌跡を48点へ再サンプリング
 - 候補単語の理想軌跡との形状距離を計算
-- 始点・終点の距離を追加評価
-- 軌跡が通過した最寄りキー列と候補語の編集距離を追加評価
-- 小さな語頻度ボーナスを加えてTop-5を生成
+- 始点・終点の距離、通過したキー列との編集距離を加味
+- 語頻度ボーナスを加えてTop-5候補を生成
 
-`good` と `god` のような連続同一文字は軌跡だけでは本質的に区別しにくいです。完成版ではキー上の滞在時間、微小なループ、文脈言語モデルを追加します。
+`good` と `god` のような連続同一文字は、軌跡だけでは区別しにくい場合があります。今後はキー上の滞在時間、微小なループ、文脈に基づく言語モデルなどを追加する余地があります。
 
-## 自動テスト
+## テストと開発
 
-`RunTests.command` をダブルクリックするか、Terminalで以下を実行します。
+デコーダのテストは次のいずれかで実行できます。
 
 ```bash
-swift run TrackTypeCoreTests
+./RunTests.command
 ```
 
-テストはXCTestを使わない自己検証実行ファイルとして実装しているため、XcodeをインストールしていないMacのCommand Line Tools環境でも実行できます。
+```bash
+swift run -c debug TrackTypeCoreTests
+```
 
-現在含まれるテスト:
+XCTestではなく自己検証用の実行ファイルとして実装しているため、Xcodeをインストールしていない環境でもCommand Line Toolsがあればコアロジックを検証できます。
+
+現在のテスト対象:
 
 - 既知語のTop-1認識
-- 座標ノイズを加えた複数パターンでTop-3認識率90%以上
+- 座標ノイズを加えた複数パターンでのTop-3認識率
 - 8方向ジェスチャー分類
 
-## 権限について
+## 権限と既知の制限
 
-TrackTypeは生成したキーボードイベントを元のアプリへ送るため、macOSのAccessibility許可が必要です。
+TrackTypeは生成したキーボードイベントを元のアプリへ送るため、macOSのアクセシビリティ許可が必要です。`swift run TrackTypeApp` で直接起動すると、macOSがTrackTypeではなくTerminalやXcodeに許可を求める場合があります。通常は `BuildAndRun.command` で作成した `TrackType.app` を許可してください。
 
-`swift run TrackTypeApp` で直接起動した場合、macOSがTrackTypeではなくTerminal/Xcode側への許可を求める場合があります。`BuildAndRun.command`から作成した`TrackType.app`を使う方が分かりやすいです。
+開発証明書がない環境では、アプリはアドホック署名されます。ソース変更後に再ビルドすると署名ハッシュが変わり、アクセシビリティ設定でTrackTypeが有効に見えても許可が古くなっている場合があります。その場合は、一覧から古いTrackTypeを削除し、現在の `TrackType.app` を `+` ボタンで追加してからアプリを終了・再起動してください。
 
-## ソース構成
+また、以下の制限があります。
+
+- macOS専用です
+- 文字入力は現在英単語中心です
+- アプリによっては生成したキーボードイベントを受け付けない場合があります
+- macOS標準のトラックパッドジェスチャーと競合する場合があります
+- 署名・公証・自動アップデートには対応していません
+
+## プロジェクト構成
 
 ```text
 TrackTypePrototype/
 ├── Package.swift
 ├── BuildAndRun.command
 ├── RunTests.command
+├── Makefile
 ├── CustomWords.txt
 ├── Sources/
 │   ├── TrackTypeCore/
@@ -139,23 +173,11 @@ TrackTypePrototype/
 └── Tests/TrackTypeCoreTests/
 ```
 
-## 今回こちらで確認したこと
+## 公開API
 
-この作成環境はLinuxなので、物理MacのAppKit/NSTouch部分そのものは実行できません。その代わり以下は実施済みです。
+このプロトタイプは、macOSに標準搭載されている次のAPIを使用します。
 
-- Swift 6.2.1で`TrackTypeCore`を実コンパイル
-- `swift run TrackTypeCoreTests`を実行し、3テストすべて成功
-- Release build成功（LinuxではmacOS UI部は条件コンパイルで除外）
-- macOS UIソース全ファイルを`swiftc -parse`し、Swift構文エラーがないことを確認
-- AppKit側はApple公開APIだけを使う構成
-
-**未確認なのは、物理Mac上でのNSTouchイベント配信、TCC権限、CGEventの各アプリへの相性です。** `BuildAndRun.command`はMac上でデコーダ検証とAppKit側のRelease buildを実行するので、起動前に問題を検出できます。
-
-## Apple APIメモ
-
-この試作で前提としている公開API:
-
-- `NSView.acceptsTouchEvents`, `wantsRestingTouches`, `allowedTouchTypes`
+- `NSView.wantsRestingTouches` / `allowedTouchTypes`
 - `NSTouch.normalizedPosition`
 - `NSEvent.touches(matching:in:)`
 - `CGEvent(keyboardEventSource:virtualKey:keyDown:)`
@@ -163,17 +185,13 @@ TrackTypePrototype/
 - `CGEvent.postToPid(...)`
 - `AXIsProcessTrustedWithOptions(...)`
 
-AppleのTouch Events資料では、`normalizedPosition`はトラックパッド等のタッチデバイス上で0〜1に正規化された座標として扱われます。
+## 今後の検証候補
 
-## 次の段階
-
-実機で触ったあと、特に次を測ると完成版へ進めやすいです。
+実機で試した結果をもとに、次の点を測定すると改善方針を立てやすくなります。
 
 1. 10〜20語スワイプしたときの誤認識語
-2. 指を置いた位置と「押したつもりのキー」の系統的なズレ
-3. 2本指/3本指操作が標準ジェスチャーと衝突する箇所
-4. Copy/Pasteなどを`postToPid`で受けないアプリ
-5. 右クリック長押しの適切な時間
-6. 日本語をローマ字QuickPathにした場合の区切りと変換操作
-
-このデータを元に、次版では「常用できる入力システム」へ寄せられます。
+2. 指を置いた位置と、意図したキー位置との系統的なズレ
+3. クリック＆ドラッグ時の移動量と入力精度の関係
+4. `postToPid` によるCopy/Pasteを受け付けないアプリ
+5. 全画面パネルの大きさと候補選択の操作性
+6. 日本語入力をローマ字スワイプにした場合の区切りと変換操作

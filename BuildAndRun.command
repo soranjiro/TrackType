@@ -16,6 +16,9 @@ BIN_DIR="$(swift build -c release --show-bin-path)"
 swift build -c release
 
 APP="$PWD/TrackType.app"
+# Replacing an app bundle does not stop the already-running executable. Stop
+# this app first so `open` cannot silently keep an older build alive.
+killall TrackType 2>/dev/null || true
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/TrackTypeApp" "$APP/Contents/MacOS/TrackType"
@@ -39,23 +42,25 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 PLIST
 
 if command -v codesign >/dev/null 2>&1; then
-  codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
+  codesign --force --deep --sign - --identifier local.prototype.TrackType "$APP" >/dev/null 2>&1 || true
 fi
 
 echo "[3/3] Launching TrackType.app..."
-open "$APP"
+open -n "$APP" --args "$@"
 echo
 cat <<'TXT'
 TrackType is running in the menu bar as ⌁T.
 
 To test:
   1. Put the caret in a text field (TextEdit/Notes/Safari is fine).
-  2. Click ⌁T in the menu bar → Start Swipe Input.
-  3. Grant Accessibility permission when macOS asks.
-  4. Glide one finger on the trackpad following the on-screen QWERTY map.
-  5. Lift to insert the best candidate + space.
+  2. Press Control-Option-Space, or click ⌁T → Start Swipe Input.
+  3. Click the first letter, move across the letters, then click the last.
+     Click-and-drag from the first letter to the last also works.
+  4. Wait 0.5 seconds; the best candidate + space is inserted automatically.
+  5. Press Control-Option-Space again to close.
 
 If generated text does not reach the target app, open:
 System Settings → Privacy & Security → Accessibility
-and enable TrackType. Then relaunch the app.
+Remove a stale TrackType row after a source rebuild, add this TrackType.app
+with the + button, then quit and relaunch TrackType once.
 TXT
