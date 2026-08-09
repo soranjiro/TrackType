@@ -21,3 +21,7 @@ xcuserdata/
 .env.*
 .vscode/
 .idea/
+
+# Agent
+.codex
+.claude
