@@ -11,11 +11,7 @@ final class AppController: NSObject {
     private lazy var overlay = TrackpadOverlayController(decoder: decoder)
     private lazy var commandPad = CommandPadController()
     private var priorTargetPID: pid_t?
-    private var rightMouseMonitor: Any?
-    private var rightMouseUpMonitor: Any?
-    private var holdTimer: Timer?
-    private var rightDownAt: Date?
-    private var experimentalHoldEnabled = false
+    private var shortcutMonitor: Any?
     private var lastExternalPID: pid_t?
 
     func start() {
@@ -24,6 +20,12 @@ final class AppController: NSObject {
         configureCommandPadCallbacks()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(applicationActivated(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         rememberExternalApp(NSWorkspace.shared.frontmostApplication)
+        installShortcutMonitor()
+        if CommandLine.arguments.contains("--show-swipe") {
+            // UI smoke-test hook used by BuildAndRun.command --show-swipe.
+            // Delay one run-loop turn so the external frontmost app is captured.
+            DispatchQueue.main.async { [weak self] in self?.startSwipeInput() }
+        }
     }
 
     private func configureStatusItem() {
@@ -40,18 +42,18 @@ final class AppController: NSObject {
         start.target = self
         menu.addItem(start)
 
+        let shortcut = NSMenuItem(title: "Shortcut: ⌃⌥Space", action: nil, keyEquivalent: "")
+        shortcut.isEnabled = false
+        menu.addItem(shortcut)
+
         let commands = NSMenuItem(title: "Start Command Pad", action: #selector(startCommandPad), keyEquivalent: "")
         commands.target = self
         menu.addItem(commands)
 
-        let permission = NSMenuItem(title: "Request Accessibility Permission", action: #selector(requestAccessibility), keyEquivalent: "")
+        let permissionTitle = AXIsProcessTrusted() ? "Accessibility: Enabled" : "Accessibility: Open Settings…"
+        let permission = NSMenuItem(title: permissionTitle, action: #selector(requestAccessibility), keyEquivalent: "")
         permission.target = self
         menu.addItem(permission)
-
-        let hold = NSMenuItem(title: "Experimental: Right-click Hold Trigger", action: #selector(toggleHoldTrigger), keyEquivalent: "")
-        hold.target = self
-        hold.state = experimentalHoldEnabled ? .on : .off
-        menu.addItem(hold)
 
         menu.addItem(.separator())
         let about = NSMenuItem(title: "How to Use", action: #selector(showHelp), keyEquivalent: "")
@@ -75,6 +77,7 @@ final class AppController: NSObject {
         }
         overlay.onClose = { [weak self] in
             self?.priorTargetPID = nil
+            self?.injector.clearPreparedTarget()
         }
     }
 
@@ -86,12 +89,13 @@ final class AppController: NSObject {
         }
         commandPad.onClose = { [weak self] in
             self?.priorTargetPID = nil
+            self?.injector.clearPreparedTarget()
         }
     }
 
     @objc private func startCommandPad() {
         priorTargetPID = resolvedTargetPID()
-        _ = requestAccessibilityIfNeeded(prompt: true)
+        injector.prepareTarget(priorTargetPID)
         commandPad.show()
     }
 
@@ -127,15 +131,31 @@ final class AppController: NSObject {
     }
 
     private func resolvedTargetPID() -> pid_t? {
+        if let override = targetPIDOverride { return override }
         if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
             lastExternalPID = app.processIdentifier
         }
         return lastExternalPID
     }
 
+    private var targetPIDOverride: pid_t? {
+        let arguments = CommandLine.arguments
+        guard let flag = arguments.firstIndex(of: "--target-pid"),
+              arguments.indices.contains(flag + 1),
+              let value = Int32(arguments[flag + 1]),
+              value > 0
+        else { return nil }
+        return value
+    }
+
     @objc private func startSwipeInput() {
+        if overlay.isVisible {
+            overlay.close()
+            return
+        }
         priorTargetPID = resolvedTargetPID()
-        _ = requestAccessibilityIfNeeded(prompt: true)
+        injector.prepareTarget(priorTargetPID)
+        overlay.accessibilityTrusted = AXIsProcessTrusted()
         overlay.show()
     }
 
@@ -156,59 +176,45 @@ final class AppController: NSObject {
         return AXIsProcessTrustedWithOptions([key: prompt] as CFDictionary)
     }
 
-    @objc private func toggleHoldTrigger() {
-        experimentalHoldEnabled.toggle()
-        if experimentalHoldEnabled { installHoldMonitors() } else { removeHoldMonitors() }
-        rebuildMenu()
-    }
-
-    // This fallback uses NSEvent global monitors, so it cannot suppress the original contextual click.
-    // It is intentionally marked experimental. The menu-bar launcher is the reliable path.
-    private func installHoldMonitors() {
-        guard rightMouseMonitor == nil else { return }
-        rightMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.rightMouseDown]) { [weak self] _ in
+    private func installShortcutMonitor() {
+        guard shortcutMonitor == nil else { return }
+        shortcutMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard event.keyCode == 49,
+                  !event.isARepeat,
+                  flags.contains(.control),
+                  flags.contains(.option),
+                  !flags.contains(.command),
+                  !flags.contains(.shift)
+            else { return }
             Task { @MainActor in
-                guard let self, self.experimentalHoldEnabled else { return }
-                self.rightDownAt = Date()
-                self.holdTimer?.invalidate()
-                self.holdTimer = Timer.scheduledTimer(withTimeInterval: 0.42, repeats: false) { [weak self] _ in
-                    Task { @MainActor in
-                        guard let self, self.experimentalHoldEnabled, self.rightDownAt != nil else { return }
-                        self.priorTargetPID = self.resolvedTargetPID()
-                        _ = self.requestAccessibilityIfNeeded(prompt: true)
-                        self.overlay.show()
-                    }
+                guard let self else { return }
+                if self.overlay.isVisible {
+                    self.overlay.close()
+                    return
                 }
-            }
-        }
-        rightMouseUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.rightMouseUp]) { [weak self] _ in
-            Task { @MainActor in
-                self?.rightDownAt = nil
-                self?.holdTimer?.invalidate()
-                self?.holdTimer = nil
+                self.priorTargetPID = self.resolvedTargetPID()
+                self.injector.prepareTarget(self.priorTargetPID)
+                self.overlay.accessibilityTrusted = AXIsProcessTrusted()
+                self.overlay.show()
             }
         }
     }
 
-    private func removeHoldMonitors() {
-        if let m = rightMouseMonitor { NSEvent.removeMonitor(m) }
-        if let m = rightMouseUpMonitor { NSEvent.removeMonitor(m) }
-        rightMouseMonitor = nil
-        rightMouseUpMonitor = nil
-        holdTimer?.invalidate()
-        holdTimer = nil
-        rightDownAt = nil
+    private func removeShortcutMonitor() {
+        if let shortcutMonitor { NSEvent.removeMonitor(shortcutMonitor) }
+        shortcutMonitor = nil
     }
 
     @objc private func showHelp() {
         let alert = NSAlert()
         alert.messageText = "TrackType Prototype"
-        alert.informativeText = "1. Focus a text field in another app.\n2. Click ⌁T in the menu bar → Start Swipe Input (or Start Command Pad).\n3. Glide one finger over the trackpad as if QWERTY were printed on it.\n4. Lift your finger to insert the best word + a space.\n5. Click another candidate at the top to replace the last word.\n6. Two-finger swipe left deletes the last inserted word.\n7. Click × to close the overlay.\n\nTip: Start with words like hello, world, quick, mouse, keyboard, trackpad, typing, window, search, copy, paste."
+        alert.informativeText = "1. Focus a text field in another app.\n2. Press Control–Option–Space. The original field keeps its input focus.\n3. Move the pointer to the first letter on the displayed QWERTY map and click once.\n4. Move across the letters without holding the click.\n5. Click the final letter. The best candidate is inserted automatically after 0.5 seconds.\n\nClick-and-drag from the first letter to the last also works. Click a candidate to insert it immediately. Press Control–Option–Space again, or click ×, to close.\n\nTip: To enter ‘he’, click H, move to E, then click E."
         alert.runModal()
     }
 
     @objc private func quit() {
-        removeHoldMonitors()
+        removeShortcutMonitor()
         NSApp.terminate(nil)
     }
 }
